@@ -1,0 +1,302 @@
+---
+title: "Building a Blog with Next.js, MDX, and Contentlayer"
+description: A comprehensive guide to building a modern blog with markdown rendering, syntax highlighting, and a table of contents.
+image: /images/blog/blog-post-1.jpg
+date: "2023-08-01"
+authors:
+  - shadcn
+---
+
+<Callout>
+  This post demonstrates the new blog post page with **markdown rendering**,
+  **syntax highlighting**, and a **table of contents**.
+</Callout>
+
+Building a blog is one of the best ways to learn a new framework. In this guide, we walk through setting up a modern blog using **Next.js 13**, **MDX**, and **Contentlayer** — complete with syntax highlighting and an auto-generated table of contents.
+
+## Getting Started
+
+Before diving in, make sure you have the following prerequisites installed:
+
+- **Node.js** 16.8 or later
+- **pnpm** (recommended) or npm
+- A code editor like VS Code
+
+### Creating the Project
+
+Scaffold a new Next.js application with the App Router enabled:
+
+```bash
+npx create-next-app@latest my-blog --typescript --tailwind --app
+cd my-blog
+```
+
+This gives you a fully configured Next.js project with TypeScript and Tailwind CSS out of the box.
+
+### Installing Dependencies
+
+Install the packages we need for MDX processing, content management, and syntax highlighting:
+
+```bash
+pnpm add contentlayer next-contentlayer rehype-pretty-code rehype-slug rehype-autolink-headings remark-gfm shiki
+```
+
+## Configuring Contentlayer
+
+Contentlayer transforms your MDX files into type-safe JSON data that you can import directly into your components.
+
+### Defining Document Types
+
+Create a `contentlayer.config.js` at the root of your project:
+
+```js title="contentlayer.config.js"
+import { defineDocumentType, makeSource } from "contentlayer/source-files"
+import rehypePrettyCode from "rehype-pretty-code"
+import rehypeSlug from "rehype-slug"
+
+export const Post = defineDocumentType(() => ({
+  name: "Post",
+  filePathPattern: `blog/**/*.mdx`,
+  contentType: "mdx",
+  fields: {
+    title: { type: "string", required: true },
+    description: { type: "string" },
+    date: { type: "date", required: true },
+    image: { type: "string", required: true },
+    authors: {
+      type: "list",
+      of: { type: "string" },
+      required: true,
+    },
+  },
+}))
+
+export default makeSource({
+  contentDirPath: "./content",
+  documentTypes: [Post],
+  mdx: {
+    rehypePlugins: [
+      rehypeSlug,
+      [rehypePrettyCode, { theme: "github-dark" }],
+    ],
+  },
+})
+```
+
+### Updating Next.js Config
+
+Wrap your Next.js config with the Contentlayer plugin:
+
+```js title="next.config.mjs"
+import { withContentlayer } from "next-contentlayer"
+
+/** @type {import('next').NextConfig} */
+const nextConfig = {
+  reactStrictMode: true,
+}
+
+export default withContentlayer(nextConfig)
+```
+
+## Writing MDX Content
+
+Create your blog posts as `.mdx` files inside `content/blog/`:
+
+```mdx title="content/blog/hello-world.mdx"
+---
+title: "Hello World"
+description: "My first blog post."
+date: "2023-08-01"
+image: "/images/blog/cover.jpg"
+authors:
+  - johndoe
+---
+
+Welcome to my blog! This is **MDX** — you can use React
+components alongside standard Markdown.
+```
+
+### Using React Components in MDX
+
+One of the most powerful features of MDX is the ability to embed React components directly in your markdown:
+
+```tsx title="components/callout.tsx"
+interface CalloutProps {
+  children: React.ReactNode
+}
+
+export function Callout({ children }: CalloutProps) {
+  return (
+    <div className="rounded-md border-l-4 border-blue-500 bg-blue-50 p-4">
+      {children}
+    </div>
+  )
+}
+```
+
+Then use it in your MDX file:
+
+```mdx
+<Callout>
+  This is an important note rendered with a custom React component!
+</Callout>
+```
+
+## Syntax Highlighting with rehype-pretty-code
+
+The `rehype-pretty-code` plugin uses **Shiki** under the hood, providing VS Code-quality syntax highlighting for your code blocks. It supports:
+
+- Over 100 languages
+- Line highlighting
+- Word highlighting
+- Line numbers
+- Code block titles
+
+### Highlighted Lines Example
+
+You can highlight specific lines to draw attention to important code:
+
+```tsx {4,5}
+function greet(name: string): string {
+  // Build the greeting message
+  const prefix = "Hello"
+  const message = `${prefix}, ${name}!`
+  return message
+}
+```
+
+### Inline Code
+
+You can also use inline code like `const x = 42` or reference types like `Record<string, unknown>` directly in your prose.
+
+## Building the Table of Contents
+
+A table of contents improves navigation for longer posts. We can generate one automatically by parsing the heading structure of each post.
+
+### Extracting Headings
+
+Use `remark` and `mdast-util-toc` to parse headings from the raw MDX:
+
+```ts title="lib/toc.ts"
+import { toc } from "mdast-util-toc"
+import { remark } from "remark"
+
+export async function getTableOfContents(content: string) {
+  const result = await remark()
+    .use(() => (node, file) => {
+      const table = toc(node)
+      file.data = getItems(table.map, {})
+    })
+    .process(content)
+
+  return result.data
+}
+```
+
+### Rendering the TOC Component
+
+The TOC component uses `IntersectionObserver` to highlight the currently visible section:
+
+```tsx title="components/toc.tsx"
+"use client"
+
+import * as React from "react"
+
+export function TableOfContents({ toc }) {
+  const [activeId, setActiveId] = React.useState("")
+
+  React.useEffect(() => {
+    const observer = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting) {
+            setActiveId(entry.target.id)
+          }
+        })
+      },
+      { rootMargin: "0% 0% -80% 0%" }
+    )
+
+    // Observe all heading elements
+    document.querySelectorAll("h2, h3").forEach((el) => {
+      observer.observe(el)
+    })
+
+    return () => observer.disconnect()
+  }, [])
+
+  return (
+    <nav>
+      <p className="font-medium">On This Page</p>
+      {toc.items?.map((item) => (
+        <a
+          key={item.url}
+          href={item.url}
+          className={activeId === item.url.slice(1) ? "text-primary" : ""}
+        >
+          {item.title}
+        </a>
+      ))}
+    </nav>
+  )
+}
+```
+
+## Styling with Tailwind CSS Typography
+
+The `@tailwindcss/typography` plugin gives you beautiful default styles for rendered markdown content. Install it and add the `prose` class to your content wrapper:
+
+```tsx
+<article className="prose dark:prose-invert max-w-none">
+  <MdxContent code={post.body.code} />
+</article>
+```
+
+### Customizing Typography Styles
+
+You can customize the typography plugin in your `tailwind.config.js`:
+
+```js title="tailwind.config.js"
+module.exports = {
+  theme: {
+    extend: {
+      typography: (theme) => ({
+        DEFAULT: {
+          css: {
+            code: {
+              color: theme("colors.pink.500"),
+              fontWeight: "400",
+            },
+          },
+        },
+      }),
+    },
+  },
+  plugins: [require("@tailwindcss/typography")],
+}
+```
+
+## Deploying Your Blog
+
+Once your blog is ready, deploy it to **Vercel** for the best Next.js experience:
+
+```bash
+# Install the Vercel CLI
+pnpm add -g vercel
+
+# Deploy
+vercel
+```
+
+Vercel automatically detects your Next.js project, builds it, and deploys it to a global edge network.
+
+## Conclusion
+
+You now have a fully featured blog with:
+
+1. **MDX support** — Write content in Markdown with embedded React components
+2. **Syntax highlighting** — Beautiful code blocks powered by Shiki
+3. **Table of contents** — Auto-generated navigation with active section tracking
+4. **Type-safe content** — Contentlayer provides full TypeScript support for your content
+
+The combination of Next.js 13, MDX, and Contentlayer provides a powerful foundation for building content-rich websites. Happy blogging!
